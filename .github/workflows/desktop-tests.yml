@@ -11,12 +11,45 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Install dependencies
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-pyqt5 python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
-      - name: Check installer syntax
-        run: bash -n install.sh
-      - name: Run regression tests
+          sudo apt-get install -y \
+            python3-pyqt5 \
+            python3-gi \
+            python3-venv \
+            gir1.2-gstreamer-1.0 \
+            gir1.2-gst-plugins-base-1.0 \
+            gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good \
+            desktop-file-utils \
+            shellcheck
+      - name: Install lint and security tools
         run: |
-          QT_QPA_PLATFORM=offscreen /usr/bin/python3 test_player.py demo.webm
+          python3 -m venv /tmp/ci-tools
+          /tmp/ci-tools/bin/pip install --no-cache-dir ruff bandit
+      - name: Check installer syntax and shell lint
+        run: |
+          bash -n install.sh
+          shellcheck install.sh
+      - name: Run Ruff and Bandit
+        run: |
+          /tmp/ci-tools/bin/ruff check .
+          /tmp/ci-tools/bin/bandit -r streamnado.py engine.py validation.py
+      - name: Compile Python bytecode
+        run: |
+          /usr/bin/python3 -m compileall -q streamnado.py engine.py validation.py test_player.py tests
+      - name: Run security and engine unit tests
+        run: |
+          /usr/bin/python3 -W error::ResourceWarning -m unittest discover -s tests -v
+      - name: Run offscreen desktop regression tests
+        run: |
+          QT_QPA_PLATFORM=offscreen /usr/bin/python3 -W error::ResourceWarning test_player.py demo.webm
+      - name: Smoke-test user installer without sudo
+        run: |
+          test_home=$(mktemp -d)
+          HOME="$test_home" bash install.sh
+          test -x "$test_home/.local/bin/streamnado"
+          test -f "$test_home/.local/share/applications/streamnado.desktop"
+          desktop-file-validate "$test_home/.local/share/applications/streamnado.desktop"
+          rm -rf "$test_home"
